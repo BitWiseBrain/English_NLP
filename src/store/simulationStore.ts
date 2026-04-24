@@ -28,9 +28,13 @@ type ThreatType = ThreatAlert['threat_type'];
 
 export interface TelemetryLog {
   id: string;
-  team: 'red' | 'blue' | 'system';
+  timestamp: string;
   type: string;
+  team: 'red' | 'blue' | 'system';
   message: string;
+  metadata?: any;
+  evidence?: string;
+  sandbox_logs?: string[];
   step: number;
   tone: 'critical' | 'warning' | 'info' | 'success';
 }
@@ -263,6 +267,18 @@ export const useSimulationStore = create<SimulationState>((set, get) => ({
     const cleaned = url.trim().replace(/\/$/, '');
     set({ apiBaseUrl: cleaned });
     apiClient.defaults.baseURL = cleaned;
+    
+    // Sync headers with current auth
+    try {
+      const authRaw = window.localStorage.getItem('cg_auth');
+      if (authRaw) {
+        const auth = JSON.parse(authRaw);
+        apiClient.defaults.headers.common['X-Operator-ID'] = auth.operatorId || 'operator';
+        apiClient.defaults.headers.common['X-User-Plan'] = auth.plan || 'free';
+      }
+    } catch (e) {
+      console.error('Failed to sync auth headers', e);
+    }
   },
 
   startSimulation: async () => {

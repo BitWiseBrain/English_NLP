@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { apiClient } from '../api/client';
 import AptAttribution from '../components/ops/AptAttribution';
 import BreachCountdown from '../components/ops/BreachCountdown';
 import NodeDecisionPanel from '../components/ops/NodeDecisionPanel';
@@ -42,7 +43,7 @@ export function LivePage() {
     setSelectedNodeId,
   } = useSimulationStore();
 
-  const [urlInput, setUrlInput] = useState(apiBaseUrl);
+  const [urlInput, setUrlInput] = useState(apiBaseUrl || '');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadFileName, setUploadFileName] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<'csv' | 'url'>('csv');
@@ -51,7 +52,7 @@ export function LivePage() {
   const [isReconLoading, setIsReconLoading] = useState(false);
   const [reconSteps, setReconSteps] = useState<{ label: string; done: boolean }[]>([]);
   const [activeConsent, setActiveConsent] = useState(false);
-  const [freeLimitModalOpen, setFreeLimitModalOpen] = useState(false);
+
 
   const hasProAccess = useProGate();
 
@@ -67,10 +68,7 @@ export function LivePage() {
   const handleSIEMUpload = async () => {
     const file = fileInputRef.current?.files?.[0];
     if (!file) return;
-    if (!hasProAccess && !consumeFreeScanQuota()) {
-      setFreeLimitModalOpen(true);
-      return;
-    }
+
     setUploadFileName(file.name);
     if (uploadSIEMFeed) await uploadSIEMFeed(file);
   };
@@ -102,27 +100,19 @@ export function LivePage() {
       { label: 'Analyzing with AI...', done: false }
     ]);
     
-    // Using a simple open cors proxy to fetch real details across domains to satisfy Promise.all recon requirement
-    // In production, an internal microservice would be preferable to avoid CORS
-    const proxy = (u: string) => `https://api.allorigins.win/get?url=${encodeURIComponent(u)}`;
-    
     try {
-      const [headersRes, dnsRes, shodanRes, urlhausRes] = await Promise.all([
-        fetch(proxy(urlStr)).then(r => { updateStep(0); return r.json(); }).catch(() => ({})),
-        fetch(`https://networkcalc.com/api/dns/lookup/${target}`).then(r => { updateStep(1); return r.json(); }).catch(() => ({})),
-        fetch(proxy(`https://internetdb.shodan.io/${target}`)).then(r => { updateStep(2); return r.json(); }).catch(() => ({})),
-        fetch(proxy(`https://api.abuse.ch/v1/host/`)).then(r => { updateStep(3); return r.json(); }).catch(() => ({}))
-      ]);
+      const response = await apiClient.get(`/api/proxy/recon?target=${encodeURIComponent(target)}`, { timeout: 15000 });
+      const data = response.data;
       
-      updateStep(4);
-      return {
-        target,
-        headers: headersRes?.contents || '',
-        dns: dnsRes,
-        shodan: shodanRes,
-        threats: urlhausRes
-      };
-    } catch {
+      updateStep(0); // Fetching headers (included in aggregate)
+      updateStep(1); // Checking DNS
+      updateStep(2); // Querying Shodan
+      updateStep(3); // Checking threat intel
+      updateStep(4); // Analyzing with AI
+      
+      return data;
+    } catch (err) {
+      console.error('Recon proxy failed:', err);
       return { target };
     }
   };
@@ -133,10 +123,7 @@ export function LivePage() {
       setUrlError(validationError);
       return;
     }
-    if (!hasProAccess && !consumeFreeScanQuota()) {
-      setFreeLimitModalOpen(true);
-      return;
-    }
+
     setUrlError(null);
     setIsReconLoading(true);
     try {
@@ -159,10 +146,10 @@ export function LivePage() {
   useEffect(() => {
     const detectNetwork = async () => {
       try {
-        // 1. Get public IP + geolocation from free API
-        const geoRes = await fetch('https://ipapi.co/json/', { signal: AbortSignal.timeout(5000) });
-        if (geoRes.ok) {
-          const geo = await geoRes.json();
+      try {
+        const response = await apiClient.get('/api/proxy/geo', { timeout: 8000 });
+        if (response.status === 200) {
+          const geo = response.data;
           const ip = geo.ip || '0.0.0.0';
           const subnet = ip.split('.').slice(0, 3).join('.');
           setNetworkInfo(`${subnet}.0/24`);
@@ -182,6 +169,9 @@ export function LivePage() {
           });
           return;
         }
+      } catch {
+        // proxy failed, try WebRTC fallback
+      }
       } catch {
         // ipapi failed, try WebRTC fallback
       }
@@ -372,7 +362,7 @@ export function LivePage() {
           <GlassCard>
             <div className="ops-label text-[0.52rem]" style={{ color: '#00e5ff' }}>Simulation Endpoint</div>
             <div className="mt-2 flex flex-col gap-2">
-              <input className="ops-input flex-1" onChange={(e) => setUrlInput(e.target.value)} placeholder="http://127.0.0.1:8001" type="text" value={urlInput} style={{ background: 'rgba(3,5,15,0.5)', borderColor: 'rgba(0,229,255,0.15)' }} />
+              <input className="ops-input flex-1" onChange={(e) => setUrlInput(e.target.value)} placeholder="http://127.0.0.1:8001" type="text" value={urlInput || ''} style={{ background: 'rgba(3,5,15,0.5)', borderColor: 'rgba(0,229,255,0.15)' }} />
               <div className="flex gap-2 flex-wrap">
                 <button className="ops-button ops-button-primary flex-1" onClick={() => void connect()} type="button">{isConnected ? 'Reconnect' : 'Connect'}</button>
                 <button className="ops-button" disabled={!isConnected} onClick={() => toggleAutoStep()} type="button" style={autoStep ? { background: 'rgba(0,229,255,0.2)', borderColor: '#00e5ff', color: '#00e5ff' } : {}}>{autoStep ? '⏸ Pause' : '▶ Auto'}</button>
@@ -452,7 +442,7 @@ export function LivePage() {
             ) : (
               <>
                 <div className="mt-2 flex items-center gap-2">
-                  <input className="ops-input !min-h-[36px] flex-1" onChange={(e) => { setTargetUrl(e.target.value); if (urlError) setUrlError(null); }} placeholder="https://example.com" type="text" value={targetUrl} style={{ background: 'rgba(3,5,15,0.5)', borderColor: urlError ? 'rgba(255,0,68,0.5)' : 'rgba(0,229,255,0.15)', fontSize: '11px' }} />
+                  <input className="ops-input !min-h-[36px] flex-1" onChange={(e) => { setTargetUrl(e.target.value); if (urlError) setUrlError(null); }} placeholder="https://example.com" type="text" value={targetUrl || ''} style={{ background: 'rgba(3,5,15,0.5)', borderColor: urlError ? 'rgba(255,0,68,0.5)' : 'rgba(0,229,255,0.15)', fontSize: '11px' }} />
                   <button className="ops-button ops-button-primary" disabled={isReconLoading || !targetUrl.trim()} onClick={() => void handleUrlScan()} type="button" style={{ fontSize: '10px', whiteSpace: 'nowrap' }}>
                     {isReconLoading ? 'Scanning...' : 'Scan'}
                   </button>
@@ -589,22 +579,7 @@ export function LivePage() {
         );
       })()}
 
-      {freeLimitModalOpen && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 12000, background: 'rgba(2,6,10,0.7)', backdropFilter: 'blur(6px)', display: 'grid', placeItems: 'center', pointerEvents: 'auto' }}>
-          <div style={{ width: 'min(92vw, 470px)', borderRadius: 16, border: '1px solid rgba(0,229,255,0.25)', background: 'linear-gradient(180deg, rgba(10,16,24,0.95), rgba(5,10,16,0.98))', boxShadow: '0 24px 52px rgba(0,0,0,0.42)', padding: '18px 18px 14px' }}>
-            <div className="ops-display text-[0.58rem]" style={{ color: '#00e5ff' }}>Free Plan Limit Reached</div>
-            <div style={{ marginTop: 10, color: 'rgba(255,255,255,0.85)', fontFamily: '"IBM Plex Mono", monospace', fontSize: 12, lineHeight: 1.7 }}>
-              You&apos;ve used your 3 free scans today. Upgrade to Pro for unlimited scans.
-            </div>
-            <div style={{ marginTop: 14, display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button className="ops-button" onClick={() => setFreeLimitModalOpen(false)} type="button">Maybe later</button>
-              <a href="/pricing" className="ops-button ops-button-primary" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-                Upgrade to Pro
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
+
 
     </div>
   );
@@ -635,24 +610,4 @@ function InfoRow({ k, v }: { k: string; v: string }) {
   );
 }
 
-const FREE_SCAN_LIMIT_KEY = 'inari_free_scan_quota_v1';
-const FREE_SCAN_LIMIT = 3;
 
-function consumeFreeScanQuota() {
-  const today = new Date().toISOString().slice(0, 10);
-  try {
-    const raw = window.localStorage.getItem(FREE_SCAN_LIMIT_KEY);
-    const existing = raw ? (JSON.parse(raw) as { date?: string; count?: number }) : null;
-    const currentCount = existing?.date === today ? Number(existing?.count || 0) : 0;
-    if (currentCount >= FREE_SCAN_LIMIT) {
-      return false;
-    }
-    window.localStorage.setItem(
-      FREE_SCAN_LIMIT_KEY,
-      JSON.stringify({ date: today, count: currentCount + 1 }),
-    );
-    return true;
-  } catch {
-    return true;
-  }
-}

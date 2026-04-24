@@ -57,12 +57,12 @@ export function AuthPage({ onAuthenticated, onBack }: AuthPageProps) {
           <form className="auth-form" onSubmit={handleSubmit}>
             <label>
               <span className="ops-label text-[0.52rem]">Analyst Name</span>
-              <input className="ops-input" onChange={(event) => setName(event.target.value)} placeholder="Abhishek" type="text" value={name} />
+              <input className="ops-input" onChange={(event) => setName(event.target.value)} placeholder="Abhishek" type="text" value={name || ''} />
             </label>
 
             <label>
               <span className="ops-label text-[0.52rem]">Work Email</span>
-              <input className="ops-input" onChange={(event) => setEmail(event.target.value)} placeholder="analyst@company.com" type="email" value={email} />
+              <input className="ops-input" onChange={(event) => setEmail(event.target.value)} placeholder="analyst@company.com" type="email" value={email || ''} />
             </label>
 
             <label>

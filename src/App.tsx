@@ -10,7 +10,9 @@ import { PipelinePage } from './pages/PipelinePage';
 import { PlaybooksPage } from './pages/PlaybooksPage';
 import { SimulationPage } from './pages/SimulationPage';
 import { TrainingPage } from './pages/TrainingPage';
+import { AdminPanel } from './pages/AdminPanel';
 import { WebsitePage } from './pages/WebsitePage';
+import { apiClient } from './api/client';
 import { FeaturesPage } from './pages/FeaturesPage';
 import { TechnologyPage } from './pages/TechnologyPage';
 import { BlogsPage } from './pages/BlogsPage';
@@ -25,6 +27,7 @@ const PRODUCT_ROUTES = [
   '/attack-graph',
   '/playbooks',
   '/training',
+  '/admin',
  ] as const satisfies readonly AppRoute[];
 type ProductRoute = (typeof PRODUCT_ROUTES)[number];
 
@@ -59,9 +62,24 @@ function App() {
   const { navigate, route } = useAppRouter();
   const { isConnected, maxSteps, simulationId, startSimulation, step } = useSimulationStore();
   const [authIdentity, setAuthIdentity] = useState<StoredAuth | null>(null);
+  const [user, setUser] = useState<any>(null);
 
   useEffect(() => {
-    setAuthIdentity(readStoredAuth());
+    const auth = readStoredAuth();
+    setAuthIdentity(auth);
+    
+    if (auth?.token) {
+      apiClient.get('/api/user/me', {
+        headers: {
+          'X-Operator-ID': auth.operatorId || '',
+        }
+      })
+      .then((res: any) => {
+        console.log('USER:', res.data);
+        setUser(res.data);
+      })
+      .catch((err: any) => console.error('Failed to fetch user:', err));
+    }
   }, []);
 
   const isAuthenticated = Boolean(authIdentity?.token);
@@ -227,6 +245,7 @@ function App() {
         <ProductShell
           step={step}
           maxSteps={maxSteps}
+          user={user}
         >
           {renderRoute(route)}
         </ProductShell>
@@ -250,6 +269,8 @@ function renderRoute(route: ProductRoute) {
       return <PlaybooksPage />;
     case '/training':
       return <TrainingPage />;
+    case '/admin':
+      return <AdminPanel />;
     default:
       return <LivePage />;
   }

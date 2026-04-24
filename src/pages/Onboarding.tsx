@@ -172,7 +172,7 @@ export function Onboarding({ auth, onAuthChange, onComplete }: OnboardingProps) 
                   outline: 'none',
                 }}
                 type="text"
-                value={alias}
+                value={alias || ''}
               />
 
               <div

@@ -13,3 +13,5 @@ numpy
 slowapi
 structlog
 pytest
+huggingface_hub
+requests

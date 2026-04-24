@@ -10,6 +10,24 @@ export const apiClient = axios.create({
   },
 });
 
+apiClient.interceptors.request.use((config) => {
+  try {
+    const authStr = localStorage.getItem('cg_auth');
+    if (authStr) {
+      const auth = JSON.parse(authStr);
+      if (auth.operatorId) {
+        config.headers['X-Operator-ID'] = auth.operatorId;
+      }
+      if (auth.plan) {
+        config.headers['X-User-Plan'] = auth.plan;
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to parse auth for headers', e);
+  }
+  return config;
+});
+
 export const getWebSocketUrl = (simulationId: string) => {
   const currentBase = String(apiClient.defaults.baseURL || baseURL).replace(/\/$/, '');
   const protocol = currentBase.startsWith('https') ? 'wss' : 'ws';

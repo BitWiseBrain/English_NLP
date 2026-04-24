@@ -8,6 +8,7 @@ export interface StoredAuth {
   alias: string;
   onboarded: boolean;
   operatorId?: string;
+  plan?: string;
 }
 
 interface LoginProps {
@@ -73,6 +74,7 @@ async function attemptBackendLogin(operatorId: string, password: string) {
         alias: typeof response.data?.alias === 'string' ? response.data.alias : '',
         onboarded: Boolean(response.data?.onboarded),
         operatorId,
+        plan: response.data?.plan || 'free',
       } satisfies StoredAuth;
     }
   } catch {
@@ -118,9 +120,11 @@ export function Login({ onAuthenticated, onBack }: LoginProps) {
         alias: '',
         onboarded: false,
         operatorId: trimmedOperatorId,
+        plan: 'free',
       } satisfies StoredAuth);
 
     window.localStorage.setItem('cg_auth', JSON.stringify(auth));
+    window.localStorage.setItem('inarii_plan', auth.plan || 'free');
     onAuthenticated(auth);
     setIsLoading(false);
   };
@@ -200,7 +204,7 @@ export function Login({ onAuthenticated, onBack }: LoginProps) {
                   ...(isFocused === 'operator' ? focusStyle(hasError) : null),
                 }}
                 type="text"
-                value={operatorId}
+                value={operatorId || ''}
               />
             </div>
 
@@ -219,7 +223,7 @@ export function Login({ onAuthenticated, onBack }: LoginProps) {
                   ...(isFocused === 'password' ? focusStyle(hasError) : null),
                 }}
                 type="password"
-                value={password}
+                value={password || ''}
               />
             </div>
 

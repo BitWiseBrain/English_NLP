@@ -15,6 +15,7 @@ export type AppRoute =
   | '/pricing'
   | '/technology'
   | '/blogs'
+  | '/admin'
   | '/about';
 
 const VALID_ROUTES = new Set<AppRoute>([
@@ -33,6 +34,7 @@ const VALID_ROUTES = new Set<AppRoute>([
   '/technology',
   '/blogs',
   '/about',
+  '/admin',
 ]);
 
 const normalizeRoute = (value: string): AppRoute => {

@@ -10,6 +10,7 @@ from gymnasium import spaces
 from .network import NetworkTopology
 from ..simulation.log_generator import LogGenerator
 from ..detection.correlator import CrossLayerCorrelator
+from ..simulation.sandbox import SandboxExecutor
 
 
 class CyberSecurityEnv(gym.Env):
@@ -32,6 +33,7 @@ class CyberSecurityEnv(gym.Env):
         self.network = NetworkTopology(num_hosts=num_hosts)
         self.log_generator = LogGenerator()
         self.correlator = CrossLayerCorrelator()
+        self.sandbox = SandboxExecutor()
 
         self.action_space = spaces.Dict(
             {
@@ -186,10 +188,18 @@ class CyberSecurityEnv(gym.Env):
             reward = 1.0 if success else -1.0
             logs = self.log_generator.generate_action_chain(source_position, target, "scan", success=success)
         elif action_type == 1:  # Exploit
-            success_prob = 0.1 if target in self.patched_hosts else self.network.get_exploit_success_rate(target)
-            success = bool(np.random.random() < success_prob)
+            # Sandbox execution integration
+            sandbox_res = self.sandbox.run_attack("exploit", self._host_label(target))
+            success = sandbox_res["success"]
+            
             reward = 20.0 if success else -2.0
             logs = self.log_generator.generate_action_chain(source_position, target, "exploit", success=success)
+            
+            # Enrich logs with sandbox evidence
+            for log in logs:
+                log["evidence"] = sandbox_res["evidence"]
+                log["sandbox_logs"] = sandbox_res["logs"]
+
             if success:
                 self.compromised_hosts.add(target)
                 self.red_position = target

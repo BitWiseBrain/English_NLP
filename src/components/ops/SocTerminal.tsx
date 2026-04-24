@@ -61,6 +61,8 @@ interface SocEntry {
   isCorrelation?: boolean;
   isFalsePositive?: boolean;
   corrId?: string;
+  evidence?: string;
+  sandboxLogs?: string[];
 }
 
 /* ── Realistic SOC enrichment data ───────────────────────────────────── */
@@ -188,6 +190,8 @@ export function SocTerminal() {
       lineNum, layer: 'NET', raw: html,
       timestamp: new Date().toISOString().substring(11, 23),
       corrId: log.id,
+      evidence: log.evidence,
+      sandboxLogs: log.sandbox_logs,
     };
   }, []);
 
@@ -224,6 +228,8 @@ export function SocTerminal() {
       lineNum, layer: 'EP', raw: html,
       timestamp: new Date().toISOString().substring(11, 23),
       corrId: log.id,
+      evidence: log.evidence,
+      sandboxLogs: log.sandbox_logs,
     };
   }, []);
 
@@ -595,8 +601,31 @@ function LogLineRenderer({ entry }: { entry: SocEntry }) {
       }}>
         {entry.layer}
       </span>
-      <div style={{ flex: 1, paddingRight: 12, wordBreak: 'break-all' }}
-        dangerouslySetInnerHTML={{ __html: entry.raw }} />
+      <div style={{ flex: 1, paddingRight: 12, wordBreak: 'break-all' }}>
+        <div dangerouslySetInnerHTML={{ __html: entry.raw }} />
+        {entry.evidence && (
+          <div style={{
+            marginTop: 6, padding: '4px 8px', background: 'rgba(0, 229, 255, 0.05)',
+            borderLeft: '2px solid #00e5ff', color: '#00e5ff', fontSize: 10,
+          }}>
+            <strong>EVIDENCE:</strong> {entry.evidence}
+          </div>
+        )}
+        {entry.sandboxLogs && entry.sandboxLogs.length > 0 && (
+          <div style={{
+            marginTop: 4, padding: '6px 10px', background: '#080a0f',
+            border: '1px solid #1e2a3a', borderRadius: 4, fontSize: 9.5,
+            color: '#718096', maxHeight: 100, overflowY: 'auto',
+          }}>
+            <div style={{ color: '#4a5568', marginBottom: 4, fontWeight: 700, fontSize: 9 }}>SANDBOX EXECUTION LOGS</div>
+            {entry.sandboxLogs.map((l, i) => (
+              <div key={i} style={{ whiteSpace: 'pre-wrap', marginBottom: 2 }}>
+                <span style={{ color: '#2d3748' }}>[{i}]</span> {l}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

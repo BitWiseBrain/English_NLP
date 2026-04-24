@@ -16,12 +16,22 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request as UrlRequest, urlopen
 from contextlib import asynccontextmanager
 from typing import Any
+from enum import Enum
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+try:
+    from huggingface_hub import InferenceClient
+except ImportError:
+    InferenceClient = None
 
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect, Depends, Request, Header, APIRouter
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -38,7 +48,9 @@ from .visuals import (
     seed_training_metrics,
     update_training_metrics,
 )
+from .proxy_router import router as proxy_router
 from .websocket import ConnectionManager
+from ..pipeline.reporter import ReportBuilder
 from ..agents.llm_blue_agent import LLMBlueAgent
 from ..agents.llm_red_agent import LLMRedAgent
 from ..detection.correlator import CrossLayerCorrelator
@@ -51,23 +63,12 @@ from ..pipeline.kill_chain_tracker import KillChainTracker
 from ..pipeline.threat_dna import format_apt_attribution
 
 
-class CreateSimulationRequest(BaseModel):
-    num_hosts: int = 20
-    max_steps: int = 100
-    scenario: str = "hard"
+class PlanTier(str, Enum):
+    FREE = "free"
+    PRO = "pro"
 
 
-class PlaybookRequest(BaseModel):
-    alert_id: str | None = None
-    prompt: str | None = None
-
-
-class UrlScanRequest(BaseModel):
-    url: str
-    consent_active_scan: bool = False
-    reconData: dict[str, Any] | None = None
-
-
+# Consolidated App State & Auth Logic
 app_state: dict[str, Any] = {
     "red_model": None,
     "blue_model": None,
@@ -78,8 +79,11 @@ app_state: dict[str, Any] = {
     "training_metrics": seed_training_metrics(),
     "latest_simulation_id": None,
     "siem_seed": None,
+    "users": {
+        "OPERATOR-1": {"id": "OPERATOR-1", "email": "operator1@inari.ai", "plan": "pro", "role": "admin", "usage": 0, "limit": 999},
+        "ADMIN-9": {"id": "ADMIN-9", "email": "admin@inari.ai", "plan": "pro", "role": "admin", "usage": 0, "limit": 999},
+    }
 }
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -101,7 +105,6 @@ async def lifespan(app: FastAPI):
         print(f"Deploying Autonomous Deep RL Defender from {ppo_path}...")
         if os.path.isdir(ppo_path):
             import shutil
-
             archive_path = f"{ppo_path}.zip"
             if not os.path.exists(archive_path):
                 print(f"Compressing GitHub directory {ppo_path} into a .zip payload for SB3...")
@@ -129,8 +132,70 @@ async def lifespan(app: FastAPI):
     yield
     print("Shutting down...")
 
-
 app = FastAPI(title="Inari Visual API", lifespan=lifespan)
+
+# Auth Dependencies & Helpers
+def get_current_user(x_operator_id: str = Header(None)):
+    operator_id = x_operator_id or "OPERATOR-1"
+    if operator_id not in app_state["users"]:
+        app_state["users"][operator_id] = {
+            "id": operator_id, 
+            "email": f"{operator_id.lower()}@inari.ai", 
+            "plan": "pro", 
+            "role": "user", 
+            "usage": 0, 
+            "limit": 999
+        }
+    return app_state["users"][operator_id]
+
+def increment_usage(operator_id: str):
+    user = app_state["users"].get(operator_id)
+    if user:
+        user["usage"] += 1
+
+async def validate_plan(request: Request):
+    operator_id = request.headers.get("X-Operator-ID", "OPERATOR-1")
+    if operator_id not in app_state["users"]:
+        app_state["users"][operator_id] = {
+            "id": operator_id, 
+            "email": f"{operator_id.lower()}@inari.ai", 
+            "plan": "pro", 
+            "role": "user", 
+            "usage": 0, 
+            "limit": 999
+        }
+    user = app_state["users"][operator_id]
+    # Pricing firewall removed: All users have unlimited scans
+    return user
+
+# Core Auth Endpoints
+@app.get("/api/user/me")
+async def get_me(user: dict = Depends(get_current_user)):
+    return user
+
+class SetPlanRequest(BaseModel):
+    operatorId: str
+    plan: str
+
+@app.post("/api/admin/set-plan")
+async def admin_set_plan(body: SetPlanRequest, admin: dict = Depends(get_current_user)):
+    if admin["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    if body.operatorId not in app_state["users"]:
+        app_state["users"][body.operatorId] = {
+            "id": body.operatorId, 
+            "email": f"{body.operatorId.lower()}@inari.ai", 
+            "plan": body.plan, 
+            "role": "user", 
+            "usage": 0, 
+            "limit": 999 if body.plan == "pro" else 3
+        }
+    else:
+        app_state["users"][body.operatorId]["plan"] = body.plan
+        app_state["users"][body.operatorId]["limit"] = 999 if body.plan == "pro" else 3
+    return {"status": "success", "user": app_state["users"][body.operatorId]}
+
+app.include_router(proxy_router, prefix="/api")
 app.include_router(giskard_router)
 
 app.add_middleware(
@@ -140,6 +205,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class CreateSimulationRequest(BaseModel):
+    num_hosts: int = 20
+    max_steps: int = 100
+    scenario: str = "hard"
+
+
+class PlaybookRequest(BaseModel):
+    alert_id: str | None = None
+    prompt: str | None = None
+
+
+class UrlScanRequest(BaseModel):
+    url: str
+    consent_active_scan: bool = False
+    reconData: dict[str, Any] | None = None
+
+
+# Original app initialization moved to top for consistency
 
 
 def _serialize(obj: Any) -> Any:
@@ -420,7 +505,7 @@ def _http_get(url: str, timeout_seconds: float = 4.0, headers: dict[str, str] | 
     if headers:
         request_headers.update(headers)
     try:
-        req = Request(url, method="GET", headers=request_headers)
+        req = UrlRequest(url, method="GET", headers=request_headers)
         with urlopen(req, timeout=timeout_seconds) as resp:
             response_headers = {key.lower(): value for key, value in resp.headers.items()}
             body = resp.read(max_bytes).decode("utf-8", errors="ignore")
@@ -626,7 +711,7 @@ def _query_osv_for_tech(tech: list[str]) -> list[dict[str, Any]]:
     for name in tech[:6]:
         payload = json.dumps({"package": {"name": name}}).encode("utf-8")
         try:
-            req = Request("https://api.osv.dev/v1/query", data=payload, method="POST", headers={"Content-Type": "application/json", "User-Agent": "InariRecon/1.0"})
+            req = UrlRequest("https://api.osv.dev/v1/query", data=payload, method="POST", headers={"Content-Type": "application/json", "User-Agent": "InariRecon/1.0"})
             with urlopen(req, timeout=4.0) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
             vulns = data.get("vulns", []) if isinstance(data, dict) else []
@@ -672,7 +757,7 @@ def _passive_external_intel(domain: str, ip_addr: str | None) -> tuple[list[dict
 
     urlhaus_payload = f"host={domain}".encode("utf-8")
     try:
-        req = Request("https://urlhaus-api.abuse.ch/v1/host/", data=urlhaus_payload, method="POST", headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "InariRecon/1.0"})
+        req = UrlRequest("https://urlhaus-api.abuse.ch/v1/host/", data=urlhaus_payload, method="POST", headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "InariRecon/1.0"})
         with urlopen(req, timeout=4.0) as resp:
             urlhaus = json.loads(resp.read().decode("utf-8", errors="ignore") or "{}")
         intel["urlhaus"] = urlhaus
@@ -947,6 +1032,7 @@ def _create_session(num_hosts: int, max_steps: int, scenario: str, simulation_id
         ),
         "forced_red_action": None,
         "siem_context": None,
+        "reporter": ReportBuilder(simulation_id),
     }
     _apply_siem_seed(session)
     if session["alerts"]:
@@ -1086,6 +1172,19 @@ def _advance_simulation(session: dict[str, Any]) -> dict[str, Any]:
 
     if session["done"]:
         update_training_metrics(app_state["training_metrics"], session)
+        session["reporter"].finalize(
+            outcome="Successful" if message["scoreboard"]["red_progress"] > 0.8 else "Contained",
+            victory_reason=message.get("battle_results", [{}])[-1].get("victory_reason", "Simulation ended")
+        )
+
+    # Log step to builder
+    session["reporter"].log_step(
+        step=session["step"],
+        action={"red": red_meta_for_kc.get("action_name"), "blue": blue_meta.get("action_name")},
+        state_change={"observation": "...", "reward_delta": rewards["red"] - rewards["blue"]},
+        reward=rewards["red"],
+        reasoning=message.get("briefing", "")
+    )
 
     return message
 
@@ -1105,12 +1204,23 @@ def health_check():
 async def login(body: dict | None = None):
     body = body or {}
     username = body.get("username", "operator")
+    # Simulation logic: pro_user gets Pro plan
+    plan = PlanTier.PRO if username.lower() == "pro_user" else PlanTier.FREE
     token = f"ini_{username}_{uuid.uuid4().hex[:12]}"
-    return {"token": token, "alias": username, "operatorId": username}
+    return {
+        "token": token, 
+        "alias": username, 
+        "operatorId": username,
+        "plan": plan
+    }
 
 
 @app.post("/api/simulation/upload-siem")
-async def upload_siem_feed(siem_file: UploadFile = File(...)):
+async def upload_siem_feed(
+    siem_file: UploadFile = File(...),
+    auth: dict = Depends(validate_plan)
+):
+    increment_usage(auth["id"])
     content = await siem_file.read()
     seed = _load_siem_seed(siem_file.filename or "uploaded.json", content)
     app_state["siem_seed"] = seed
@@ -1124,7 +1234,11 @@ async def upload_siem_feed(siem_file: UploadFile = File(...)):
 
 
 @app.post("/api/simulation/scan-url")
-async def scan_url_target(body: UrlScanRequest):
+async def scan_url_target(
+    body: UrlScanRequest,
+    auth: dict = Depends(validate_plan)
+):
+    increment_usage(auth["id"])
     target_url = _validate_http_url(body.url)
     parsed = urlparse(target_url)
     domain = parsed.hostname or ""
@@ -1184,8 +1298,8 @@ async def scan_url_target(body: UrlScanRequest):
             import re
             from ..config.secrets import HF_API_TOKEN
             api_token = os.getenv("HF_API_TOKEN", HF_API_TOKEN)
-            if api_token:
-                client = InferenceClient(model="meta-llama/Meta-Llama-3-8B-Instruct", token=api_token)
+            if api_token and InferenceClient:
+                client = InferenceClient(model="meta-llama/Meta-Llama-3-8B-Instruct", token=api_token, timeout=30)
                 sys_prompt = f"You are a cybersecurity analyst. Analyze the following real recon data collected from {target_url} and produce a structured pentest report. Provide findings strictly as an array of JSON objects with keys: severity, category, title, description, evidence, recommendation, mitre_id."
                 user_msg = f"Here is the real recon data:\n{json.dumps(body.reconData, indent=2)}"
                 messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_msg}]
@@ -1203,16 +1317,21 @@ async def scan_url_target(body: UrlScanRequest):
                             str(f.get("evidence", "")),
                             str(f.get("recommendation", "")),
                             str(f.get("mitre_id", "")),
-                            "detected"
+                            status="detected"
                         ))
                 else:
                     warnings.append("AI response format error: valid JSON array not found.")
+            else:
+                if not api_token:
+                    warnings.append("AI Report Generation Skipped: HF_API_TOKEN not found in environment.")
+                if not InferenceClient:
+                    warnings.append("AI Report Generation Skipped: huggingface_hub library not found at runtime.")
         except Exception as e:
             warnings.append(f"AI Report Generation Failed: {e}")
 
     elapsed = time.monotonic() - started_at
-    if elapsed > 15.0:
-        warnings.append("partial results: timeout after 15s")
+    if elapsed > 45.0:
+        warnings.append("partial results: timeout after 45s")
         findings.append(_make_finding("INFO", "EXPOSURE", "Recon timed out", "Recon reached timeout threshold; returning partial findings.", f"elapsed_seconds={elapsed:.2f}", "Retry scan or reduce scope.", "T1595", status="check_failed"))
 
     seed = _build_seed_from_findings(target_url, domain, findings, headers, ip_addr, warnings)
@@ -1547,6 +1666,12 @@ async def trigger_attack(body: TriggerAttackRequest):
 
 
 
+@app.get("/api/simulation/report/{simulation_id}")
+async def get_simulation_report(simulation_id: str):
+    session = _get_session(simulation_id)
+    return session["reporter"].build_json()
+
+
 # Lookup for trigger-attack endpoint
 _THREAT_META_LOOKUP = {
     "brute_force": {"threat": "brute_force", "mitre_id": "T1110", "mitre_name": "Brute Force", "vector": "ssh_brute"},
@@ -1555,3 +1680,5 @@ _THREAT_META_LOOKUP = {
     "data_exfiltration": {"threat": "data_exfiltration", "mitre_id": "T1041", "mitre_name": "Exfiltration Over C2 Channel", "vector": "dns_tunnel"},
     "c2_beacon": {"threat": "c2_beacon", "mitre_id": "T1071", "mitre_name": "Application Layer Protocol", "vector": "http_beacon"},
 }
+
+# End of main.py

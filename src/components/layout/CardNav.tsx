@@ -24,8 +24,9 @@ export interface CardNavProps {
   menuColor?: string;
   buttonBgColor?: string;
   buttonTextColor?: string;
-  userName?: string;
+  userName?: React.ReactNode;
   onLogout?: () => void;
+  isAdmin?: boolean;
 }
 
 export const CardNav: React.FC<CardNavProps> = ({
@@ -37,42 +38,12 @@ export const CardNav: React.FC<CardNavProps> = ({
   buttonBgColor = 'rgba(0, 229, 255, 0.1)',
   buttonTextColor = '#00e5ff',
   userName = 'Operator',
-  onLogout
+  onLogout,
+  isAdmin = false
 }) => {
   const [isHamburgerOpen, setIsHamburgerOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const { navigate } = useAppRouter();
-
-  const [logoClicks, setLogoClicks] = useState(0);
-  const [showAdminModal, setShowAdminModal] = useState(false);
-  const [adminPassword, setAdminPassword] = useState('');
-  const clickTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [isAdmin, setIsAdmin] = useState(() => localStorage.getItem('inarii_admin') === 'true');
-
-  const handleLogoClick = () => {
-    setLogoClicks((c) => c + 1);
-    if (clickTimeoutRef.current) clearTimeout(clickTimeoutRef.current);
-    clickTimeoutRef.current = setTimeout(() => setLogoClicks(0), 1000);
-  };
-
-  React.useEffect(() => {
-    if (logoClicks >= 5) {
-      setShowAdminModal(true);
-      setLogoClicks(0);
-    }
-  }, [logoClicks]);
-
-  const handleAdminLogin = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (adminPassword === import.meta.env.VITE_ADMIN_PASSWORD) {
-      localStorage.setItem('inarii_admin', 'true');
-      setIsAdmin(true);
-      setShowAdminModal(false);
-      setAdminPassword('');
-    } else {
-      alert('Invalid admin password');
-    }
-  };
 
   const toggleMenu = () => {
     const opening = !isExpanded;
@@ -119,7 +90,7 @@ export const CardNav: React.FC<CardNavProps> = ({
             />
           </div>
 
-          <div className="logo-container flex items-center md:absolute md:left-1/2 md:top-1/2 md:-translate-x-1/2 md:-translate-y-1/2 order-2 md:order-none mx-auto md:mx-0" onClick={handleLogoClick} style={{ cursor: 'pointer' }}>
+          <div className="logo-container flex items-center md:absolute md:left-1/2 md:top-1/2 md:-translate-x-1/2 md:-translate-y-1/2 order-2 md:order-none mx-auto md:mx-0">
             <span style={{ 
               color: '#00e5ff', 
               fontFamily: '"Orbitron", monospace', 
@@ -198,27 +169,6 @@ export const CardNav: React.FC<CardNavProps> = ({
         </div>
       </nav>
 
-      {showAdminModal && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 12000, background: 'rgba(2,6,10,0.7)', backdropFilter: 'blur(6px)', display: 'grid', placeItems: 'center', pointerEvents: 'auto' }}>
-          <div style={{ width: 'min(92vw, 360px)', borderRadius: 16, border: '1px solid rgba(0,229,255,0.25)', background: 'linear-gradient(180deg, rgba(10,16,24,0.95), rgba(5,10,16,0.98))', boxShadow: '0 24px 52px rgba(0,0,0,0.42)', padding: '24px' }}>
-            <div style={{ fontFamily: '"Orbitron", monospace', color: '#00e5ff', fontSize: 18, marginBottom: 16, fontWeight: 700 }}>Admin Login</div>
-            <form onSubmit={handleAdminLogin}>
-              <input 
-                type="password" 
-                value={adminPassword} 
-                onChange={e => setAdminPassword(e.target.value)} 
-                placeholder="Password"
-                autoFocus
-                style={{ width: '100%', padding: '10px 14px', borderRadius: 8, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(0,229,255,0.2)', color: '#fff', outline: 'none', marginBottom: 16, fontFamily: '"IBM Plex Mono", monospace' }}
-              />
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-                <button type="button" onClick={() => setShowAdminModal(false)} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', fontFamily: '"IBM Plex Mono", monospace', fontSize: 13 }}>Cancel</button>
-                <button type="submit" style={{ background: '#00e5ff', border: 'none', color: '#000', padding: '8px 16px', borderRadius: 8, cursor: 'pointer', fontFamily: '"Orbitron", monospace', fontWeight: 600, fontSize: 13 }}>Enter</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

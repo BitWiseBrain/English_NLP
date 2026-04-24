@@ -1,5 +1,4 @@
-export const useProGate = (feature?: string) => {
-  const isPro = localStorage.getItem('inarii_plan') === 'pro';
-  const isAdmin = localStorage.getItem('inarii_admin') === 'true';
-  return isPro || isAdmin;
+export const useProGate = (_feature?: string) => {
+  // Pricing firewall removed: All users have Pro access
+  return true;
 };

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { PlanBadge } from '../ops/PlanBadge';
 import type { ReactNode } from 'react';
 import { CardNav, type CardNavItem } from './CardNav';
 import { WebDiagram3D, DEFAULT_DIAGRAM_NODES } from '../WebDiagram3D';
@@ -12,12 +13,14 @@ interface ProductShellProps {
   step: number;
   maxSteps: number;
   children: ReactNode;
+  user?: any;
 }
 
 export function ProductShell({
   step,
   maxSteps,
   children,
+  user,
 }: ProductShellProps) {
   const { network, viewMode, setSelectedNodeId } = useSimulationStore();
   const { route } = useAppRouter();
@@ -58,6 +61,7 @@ export function ProductShell({
   ];
 
   const getAlias = () => {
+    if (user?.alias || user?.id) return user.alias || user.id;
     try {
       const stored = window.localStorage.getItem('cg_auth');
       if (stored) {
@@ -75,7 +79,7 @@ export function ProductShell({
     if (!network?.nodes.length) return undefined;
     const fb = new Map(DEFAULT_DIAGRAM_NODES.map((n) => [n.id, n.position]));
     const descMap = new Map(DEFAULT_DIAGRAM_NODES.map((n) => [n.id, n.description]));
-    return network.nodes.map((n) => ({
+    return network.nodes.map((n: any) => ({
       id: n.id, label: n.label, type: n.type, status: n.status,
       position: fb.get(n.id) || [0, 0, 0],
       description: descMap.get(n.id),
@@ -84,7 +88,7 @@ export function ProductShell({
 
   const diagramEdges = useMemo<DiagramEdge[] | undefined>(() => {
     if (!network?.edges.length) return undefined;
-    return network.edges.map((e) => ({
+    return network.edges.map((e: any) => ({
       source: e.source, target: e.target, active: e.is_active,
       edgeType: e.edge_type === 'c2' ? 'beacon' : e.edge_type,
     }));
@@ -111,8 +115,14 @@ export function ProductShell({
       <div style={{ position: 'relative', zIndex: 1, width: '100%', display: 'flex', flexDirection: 'column', pointerEvents: 'none' }}>
         <div style={{ pointerEvents: 'auto' }}>
           <CardNav 
-            items={navItems}
-            userName={getAlias()}
+            items={user?.role === 'admin' ? [...navItems, { label: 'System', bgColor: 'rgba(255, 0, 68, 0.1)', textColor: '#ff0044', links: [{ label: 'Admin Panel', href: '/admin', ariaLabel: 'Admin Panel' }] }] : navItems}
+            userName={
+              <div style={{ display: 'flex', alignItems: 'center' }}>
+                {getAlias()}
+                {user && <PlanBadge plan={user.plan} role={user.role} />}
+              </div>
+            }
+            isAdmin={user?.role === 'admin'}
             onLogout={handleLogout}
           />
         </div>
